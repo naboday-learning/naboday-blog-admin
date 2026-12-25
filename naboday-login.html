@@ -1,0 +1,79 @@
+<!doctype html><html lang="or"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NABODAY · Admin login</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#edf5f5;font:16px/1.55 system-ui;color:#173747}main{margin:7vh auto;max-width:450px;background:white;padding:32px;border-radius:18px;border-top:5px solid #007466}small{color:#007466;font-weight:750;letter-spacing:2px}h1{font-size:25px}label{display:block;margin:15px 0 5px;font-size:14px;font-weight:650}input,button{width:100%;border-radius:8px;padding:12px;font:inherit;border:1px solid #b8cace}button{cursor:pointer;background:#007466;color:white;font-weight:650;margin:10px 0}button:disabled{opacity:.5}#show{color:#006758;background:white;width:auto;font-size:14px;margin:0 0 0 6px}summary{cursor:pointer;margin:10px 0;color:#006758}[hidden]{display:none!important}</style>
+<main><small>NABODAY　/　V87</small><h1 id="title">Admin login</h1><div role="status" id="message">Connecting to the dashboard…</div>
+<form hidden id="form"><details id="settings"><summary>App Check · site key</summary><input id="key" placeholder="Fraud Defense public site key" autocomplete="off"></details>
+<label for="email">App admin email</label><input required type="email" id="email" autocomplete="username">
+<label for="pw">Password</label><div style="display:flex"><input required type="password" id="pw" autocomplete="current-password"><button type="button" id="show">Show</button></div>
+<button id="login">Sign in</button></form><button id="back" hidden>Return to dashboard</button><button hidden id="exit">Sign out</button></main>
+<script type="module">
+const $=k=>document.getElementById(k),say=s=>$('message').textContent=s,local='http://localhost:49883'
+const allowed={List:'adminListCurriculumTopics',Create:'adminCreateCurriculumTopic',Enable:'adminEnableCurriculumTopic',Publish:'adminPublishTopicQuestion'}
+let port,cfg,auth,signout,provider,functions,active=false,stopped=false,inflight=false
+const host=window.opener
+const timer=setTimeout(()=>{if(!port)say('Open Admin login from the local V87 dashboard.')},8000)
+function stop(){
+ if(stopped)return
+ stopped=true;active=false;port?.postMessage({type:'bye'});port?.close()
+ $('form').hidden=$('exit').hidden=$('back').hidden=true
+ if(auth&&signout)signout(auth).catch(()=>{})
+ $('title').textContent='Signed out';say('Close this window. Use Admin login to reconnect.')
+}
+$('exit').onclick=stop
+$('back').onclick=()=>host.focus()
+window.addEventListener('pagehide',stop)
+setInterval(()=>{if(!host||host.closed)stop()},2000)
+$('show').onclick=()=>{const h=$('pw').type==='password';$('pw').type=h?'text':'password';$('show').textContent=h?'Hide':'Show'}
+window.addEventListener('message',e=>{
+ if(port||e.origin!==local||e.source!==host||e.data?.type!=='v87-connect'||!e.ports[0])return
+ const c=e.data.cfg
+ if(c?.projectId!=='naboday-learning-app'||c.appId!=='1:867389111049:web:7cca51d7d1e6b00d7831d8'||c.authDomain!=='naboday-learning-app.firebaseapp.com')return say('Unexpected Firebase configuration.')
+ cfg=c;port=e.ports[0];clearTimeout(timer)
+ port.onmessage=async({data:m})=>{
+ if(m.type==='close')return stop()
+ if(!active||!Object.hasOwn(allowed,m.op)||typeof m.id!=='string')return
+ if(inflight)return port.postMessage({id:m.id,error:'Wait for the current request.'})
+ inflight=true;$('exit').disabled=true
+ try{
+ const result=await functions(allowed[m.op],m.data)
+ port.postMessage({id:m.id,result:result.data})
+ }catch(err){port.postMessage({id:m.id,error:err.code||'Firebase request failed'})}
+ finally{inflight=false;$('exit').disabled=false}
+ }
+ $('key').value=localStorage.getItem('naboday.site86')||''
+ $('settings').open=!$('key').value
+ $('email').value=localStorage.getItem('naboday.admin87')||''
+ $('form').hidden=false;say('Topics · ID Bank · MCQ publishing')
+})
+if(host&&location.origin==='https://naboday-learning.github.io')host.postMessage({type:'v87-ready'},local)
+else say('Open this page from the NABODAY dashboard.')
+$('form').onsubmit=async e=>{
+ e.preventDefault()
+ if(stopped||active||$('login').disabled)return
+ const key=$('key').value.trim()
+ if(!key){$('settings').open=true;return say('Enter your public site key.')}
+ $('login').disabled=true;say('Checking access…')
+ let stage='App Check'
+ try{
+ const load=n=>import('https://www.gstatic.com/firebasejs/11.10.0/firebase-'+n+'.js')
+ const [A,C,U,D,F]=await Promise.all(['app','app-check','auth','firestore-lite','functions'].map(load))
+ const app=A.initializeApp(cfg)
+ provider??=C.initializeAppCheck(app,{provider:new C.ReCaptchaEnterpriseProvider(key),isTokenAutoRefreshEnabled:true})
+ await C.getToken(provider);localStorage.setItem('naboday.site86',key)
+ stage='Email or password';auth??=U.initializeAuth(app,{persistence:U.inMemoryPersistence});signout=U.signOut
+ const {user}=await U.signInWithEmailAndPassword(auth,$('email').value.trim(),$('pw').value)
+ stage='Admin access'
+ const admin=await D.getDoc(D.doc(D.getFirestore(app),'admins',user.uid))
+ if(!admin.exists()||admin.data().active!==true||stopped)throw Error('Admin inactive')
+ functions=(name,data)=>F.httpsCallable(F.getFunctions(app,'us-central1'),name)(data)
+ active=true;localStorage.setItem('naboday.admin87',user.email)
+ $('form').hidden=true;$('exit').hidden=$('back').hidden=false;$('title').textContent='Signed in'
+ say('ଏହି window ଖୋଲା ରଖନ୍ତୁ । Dashboard ରେ ସବୁ କାମ କରନ୍ତୁ ।')
+ port.postMessage({type:'active',uid:user.uid,email:user.email});host.focus()
+ }catch(err){
+ if(auth)await signout(auth).catch(()=>{})
+ say(stage+' · '+(err.code||err.message)+(stage==='App Check'?' · Check site key. Close and reopen after changing it.':''))
+ if(stage==='App Check'){localStorage.removeItem('naboday.site86');$('settings').open=true}
+ }finally{$('login').disabled=false;$('pw').value='';$('pw').type='password';$('show').textContent='Show'}
+}
+</script></html>
